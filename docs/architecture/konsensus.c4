@@ -1,0 +1,100 @@
+// konsensus architecture. Exported to docs/diagrams/ by `make diagrams`; see README.md in this folder.
+
+specification {
+  element person {
+    style {
+      shape person
+    }
+  }
+  element system
+  element component
+  element group
+}
+
+model {
+  app = person 'Application code' {
+    description 'Supplies a state-machine function and sends requests, as run.py does'
+  }
+
+  konsensus = system 'konsensus' {
+    description 'A replicated state machine using a Paxos-derived protocol'
+
+    network = component 'Network' {
+      technology 'konsensus/network.py'
+      description 'Simulated network: seeded randomness, message delay and loss, timers on a heap'
+    }
+    node = component 'Node' {
+      technology 'konsensus/models/node.py'
+      description 'One cluster member; dispatches each message to its roles do_<message> methods'
+    }
+
+    membership = group 'Membership roles' {
+      description 'Seed starts a cluster; Bootstrap joins one'
+      seed = component 'Seed' {
+        description 'Starts a new cluster and welcomes the first quorum of joiners'
+      }
+      bootstrap = component 'Bootstrap' {
+        description 'Joins an existing cluster and starts the node roles once welcomed'
+      }
+    }
+
+    paxos = group 'Paxos roles' {
+      description 'Replica, Leader, Scout, Commander and Acceptor agree on each slot of the log'
+      replica = component 'Replica' {
+        description 'Keeps the log of decisions and applies them to the state machine'
+      }
+      leader = component 'Leader' {
+        description 'Turns proposals into ballots; spawns Scouts and Commanders'
+      }
+      scout = component 'Scout' {
+        description 'Phase 1: Prepare, collect Promises, becomes leader on a quorum'
+      }
+      commander = component 'Commander' {
+        description 'Phase 2: Accept, collect Accepted, sends Decision on a quorum'
+      }
+      acceptor = component 'Acceptor' {
+        description 'Remembers the highest ballot and the proposals it accepted'
+      }
+    }
+
+    requester = component 'Requester' {
+      description 'Client role: invokes a request and retransmits until answered'
+    }
+  }
+
+  app -> konsensus.requester 'starts with input and callback'
+  konsensus.network -> konsensus.node 'delivers messages, fires timers'
+  konsensus.node -> konsensus.membership 'runs'
+  konsensus.node -> konsensus.paxos 'runs'
+  konsensus.node -> konsensus.requester 'runs'
+  konsensus.membership.bootstrap -> konsensus.membership.seed 'Join / Welcome'
+  konsensus.requester -> konsensus.paxos.replica 'Invoke'
+  konsensus.paxos.replica -> konsensus.paxos.leader 'Propose'
+  konsensus.paxos.leader -> konsensus.paxos.scout 'spawns'
+  konsensus.paxos.leader -> konsensus.paxos.commander 'spawns'
+  konsensus.paxos.scout -> konsensus.paxos.acceptor 'Prepare / Promise'
+  konsensus.paxos.commander -> konsensus.paxos.acceptor 'Accept / Accepted'
+  konsensus.paxos.commander -> konsensus.paxos.replica 'Decision'
+  konsensus.paxos.replica -> konsensus.requester 'Invoked'
+}
+
+views {
+  view index {
+    title 'konsensus: structure'
+    include app, konsensus, konsensus.network, konsensus.node, konsensus.requester, konsensus.membership, konsensus.paxos
+    autoLayout TopBottom
+  }
+
+  dynamic view request {
+    title 'A request, end to end'
+    app -> konsensus.requester 'Requester(node, input, callback).start()'
+    konsensus.requester -> konsensus.paxos.replica 'Invoke(input)'
+    konsensus.paxos.replica -> konsensus.paxos.leader 'Propose(slot, proposal)'
+    konsensus.paxos.leader -> konsensus.paxos.commander 'spawn for slot, ballot'
+    konsensus.paxos.commander -> konsensus.paxos.acceptor 'Accept(slot, ballot, proposal) to every peer'
+    konsensus.paxos.commander <- konsensus.paxos.acceptor 'Accepted(slot, ballot)'
+    konsensus.paxos.commander -> konsensus.paxos.replica 'Decision(slot, proposal) once a quorum accepts'
+    konsensus.paxos.replica -> konsensus.requester 'apply to state machine; Invoked(output)'
+    autoLayout TopBottom
+  }
+}
